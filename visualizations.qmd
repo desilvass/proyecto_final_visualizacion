@@ -1,0 +1,6 @@
+---
+title: "Análisis y visualización"
+---
+# Dataset 
+
+Llamamos al datset anterior listo para trabajar:

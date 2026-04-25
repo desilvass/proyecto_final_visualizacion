@@ -1,0 +1,18 @@
+project:
+  type: website
+  output-dir: docs
+
+website:
+  title: "Matriz de Afectación de Áreas Productivas por la presencia de Eventos Adversos"
+  navbar:
+    left:
+      - href: index.qmd
+        text: Home
+      - href: data_cleaning.qmd
+        text: Limpieza y preparación
+      - href: visualizations.qmd
+        text: Análisis y visualización
+format:
+  html:
+    theme: cosmo
+    toc: true

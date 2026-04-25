@@ -1,0 +1,81 @@
+---
+title: "Análisis de la data MAAPEA: Matriz de Afectación de Áreas Productivas por la presencia de Eventos Adversos"
+format: 
+    html: 
+        toc: false
+---
+
+
+# Introducción
+Recopila información del evento, del productor afectado y de su unidad productiva, generando un registro oficial que sirve como base técnica para la toma de decisiones, la gestión de ayudas y el fortalecimiento de políticas públicas. Es un material de apoyo para capacitaciones y consulta permanente en campo.
+
+
+# Motivación
+Visualizar los resultados obtenidos permite identificar con claridad la distribución de la ayuda focalizada según la gravedad, severidad y recurrencia de los eventos analizados.
+Esta representación facilita la priorización de intervenciones en los territorios más afectados.
+Visualizar los resultados obtenidos permite identificar con claridad la distribución de la ayuda focalizada según la gravedad, severidad y recurrencia de los eventos analizados.
+Esta representación facilita la priorización de intervenciones en los territorios más afectados.
+
+# Preguntas de investigación
+
+El presente proyecto busca responder las siguientes preguntas:
+
+1. ¿Cuáles son las provincias con mayor número de eventos registrados?
+2. ¿Cuáles son los eventos con mayor afectación y en qué periodos de tiempo se presentan?
+3. ¿Cuáles son las zonas más afectadas en el sector agrícola según el tipo de evento?
+4. ¿Qué tipos de cultivos presentan mayor nivel de afectación económica o productiva?
+5. ¿Cuál es la cantidad de personas afectadas según el tipo de evento registrado?
+
+
+# Descripción del dataset
+
+
+* Fuente: MAGP
+
+*MAAPEA
+
+* Año: 2024— Diario
+
+* Muestra: 19580
+
+* Datos 19580 productores
+
+#### Campos
+
+- id_pr: Identificador principal del registro.
+- objectid: Identificador único del objeto en la base de datos.
+- globalid: Identificador global único del registro.
+- A_6_1_Coordenadas_X: Coordenada X (longitud) del evento.
+- A_6_2_Coordenadas_Y: Coordenada Y (latitud) del evento.
+- A_1_Provincia: Provincia donde ocurre el evento.
+- A_2_Cantón: Cantón de ubicación del evento.
+- A_3_Parroquia: Parroquia donde se registra el evento.
+- Cod_Parroquia: Código único de la parroquia.
+- H4__Fecha_levantamiento: Fecha en la que se registró el evento.
+- C3__Tipo_de_evento_adverso: Tipo de evento o afectación registrada.
+- I__Observaciones: Comentarios adicionales del registro.
+- id: Identificador interno del registro.
+- tipo_cultivo: Categoría del cultivo afectado.
+- nombre_cultivo: Nombre específico del cultivo.
+- anios: Edad del cultivo en años.
+- meses: Edad del cultivo en meses.
+- dias_transitorio: Días del cultivo en estado transitorio.
+- superficie_sembrada: Área total sembrada.
+- superficie_sin_afectacion: Área sin afectación.
+- superficie_afectacion_parcial: Área con afectación parcial.
+- valor_afectacion_parcial: Valor económico de la afectación parcial.
+- superficie_perdida_total: Área con pérdida total.
+- valor_perdida_total: Valor económico de la pérdida total.
+- tiene_seguro: Indica si el cultivo cuenta con seguro.
+- hectareas_aseguradas: Número de hectáreas aseguradas.
+
+# Estrategia de análisis y visualización
+
+Para responder las preguntas planteadas, se construyeron diferentes visualizaciones:
+
+- Gráficos de densidad para detccion de valores atipicos
+- Boxplots para comparar los valores con mayor superficie encontrados
+
+
+
+# Conclusión

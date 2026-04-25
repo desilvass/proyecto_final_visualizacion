@@ -1,0 +1,663 @@
+---
+title: "Limpieza y preparación de datos"
+---
+# Dataset 
+
+Cargaremos el dataset para el análisis y previsualización de los datos.
+```{python}
+import pandas as pd
+df = pd.read_excel("data/datos.xlsx")
+df.head()
+```
+
+```{python}
+#| echo: false
+
+df.columns = df.columns.str.replace(".", "_", regex=False)
+df.columns = df.columns.str.replace(" ", "_")
+
+df.columns
+```
+
+
+
+# Análisis de ubicación geográfica
+```{python}
+import os
+os.environ["SHAPE_RESTORE_SHX"] = "YES"
+
+import geopandas as gpd
+
+base_shape = gpd.read_file("data/ORGANIZACION_TERRITORIAL_PARROQUIAL.shp")
+```
+
+%Cargar y preparar shapefile
+```{python}
+# Asignar CRS original (ajustar si es necesario)
+base_shape = base_shape.set_crs(epsg=32717)
+
+# Transformar a WGS84
+base_shape = base_shape.to_crs(epsg=4326)
+
+# Seleccionar columnas
+cols = ["DPA_PARROQ","DPA_DESPAR","DPA_DESCAN","DPA_DESPRO","fcode","Sup_ha","geometry"]
+base_shape = base_shape[[c for c in cols if c in base_shape.columns]]
+
+# Campo control
+base_shape["limite_colindante"] = False
+
+# Reset index
+base_shape = base_shape.reset_index(drop=True)
+
+base_shape.head()
+```
+
+%Identificar parroquias colindantes
+```{python}
+#| echo: false
+
+import numpy as np
+
+# Crear columna
+base_shape["limite_colindante"] = False
+
+# Iterar sobre geometrías
+for i, geom in enumerate(base_shape.geometry):
+    
+    vecinos = base_shape[base_shape.geometry.touches(geom)]
+    
+    if len(vecinos) > 0:
+        provincias_vecinas = vecinos["DPA_DESPRO"].values
+        provincia_actual = base_shape.loc[i, "DPA_DESPRO"]
+        
+        if any(provincias_vecinas != provincia_actual):
+            base_shape.loc[i, "limite_colindante"] = True
+```
+
+
+%Preparar puntos
+```{python}
+#| echo: false
+
+import geopandas as gpd
+
+df_1 = df[[
+    "id_pr","objectid","globalid",
+    "A_1_Provincia","A_2_Cantón","A_3_Parroquia",
+    "Cod_Parroquia",
+    "A_6_1_Coordenadas_X","A_6_2_Coordenadas_Y"
+]]
+
+puntos_levantados = gpd.GeoDataFrame(
+    df_1,
+    geometry=gpd.points_from_xy(
+        df_1["A_6_1_Coordenadas_X"],
+        df_1["A_6_2_Coordenadas_Y"]
+    ),
+    crs="EPSG:4326"
+)
+```
+
+```{python}
+#| echo: false
+
+puntos_geo = gpd.sjoin(puntos_levantados, base_shape, how="left", predicate="within")
+
+# Extraer coordenadas
+puntos_geo["lon"] = puntos_geo.geometry.x
+puntos_geo["lat"] = puntos_geo.geometry.y
+```
+
+
+%Distancias a límites
+```{python}
+#| echo: false
+
+import geopandas as gpd
+import pandas as pd
+
+# 1. CRS métrico
+puntos_geo_m = puntos_geo.to_crs(32717)
+base_shape_m = base_shape.to_crs(32717)
+
+# 2. Límites
+limites_prov = base_shape_m[base_shape_m["limite_colindante"] == True].copy()
+limites_prov["geometry"] = limites_prov.geometry.boundary
+
+# Crear GeoDataFrame SOLO con geometry
+limites_prov_gdf = gpd.GeoDataFrame(
+    {"geometry": limites_prov.geometry},
+    crs=base_shape_m.crs
+)
+
+# 3. LIMPIEZA COMPLETA - Eliminar 'index_right' si existe
+# Eliminar de puntos_geo_m
+if 'index_right' in puntos_geo_m.columns:
+    puntos_geo_m = puntos_geo_m.drop(columns=['index_right'])
+    print("✓ Columna 'index_right' eliminada de puntos_geo_m")
+
+# Eliminar de limites_prov_gdf  
+if 'index_right' in limites_prov_gdf.columns:
+    limites_prov_gdf = limites_prov_gdf.drop(columns=['index_right'])
+    print("✓ Columna 'index_right' eliminada de limites_prov_gdf")
+
+# También eliminar cualquier columna que empiece con 'index_'
+cols_to_drop = [col for col in puntos_geo_m.columns if col.startswith('index_')]
+if cols_to_drop:
+    puntos_geo_m = puntos_geo_m.drop(columns=cols_to_drop)
+    print(f"✓ Columnas eliminadas de puntos_geo_m: {cols_to_drop}")
+
+cols_to_drop = [col for col in limites_prov_gdf.columns if col.startswith('index_')]
+if cols_to_drop:
+    limites_prov_gdf = limites_prov_gdf.drop(columns=cols_to_drop)
+    print(f"✓ Columnas eliminadas de limites_prov_gdf: {cols_to_drop}")
+
+# 4. Reset índices
+puntos_geo_m = puntos_geo_m.reset_index(drop=True)
+limites_prov_gdf = limites_prov_gdf.reset_index(drop=True)
+
+# 5. Verificar que no hay conflictos
+print(f"\nColumnas en puntos_geo_m: {list(puntos_geo_m.columns)}")
+print(f"Columnas en limites_prov_gdf: {list(limites_prov_gdf.columns)}")
+
+# 6. JOIN MÁS CERCANO
+puntos_cercanos = gpd.sjoin_nearest(
+    puntos_geo_m,
+    limites_prov_gdf,
+    how="left",
+    distance_col="dist_metros"
+)
+
+# 7. Eliminar duplicados por índice
+puntos_cercanos = puntos_cercanos[~puntos_cercanos.index.duplicated(keep='first')]
+
+# 8. Unir resultados de vuelta
+puntos_geo = puntos_geo.reset_index(drop=True)
+puntos_geo["dist_metros"] = puntos_cercanos["dist_metros"]
+
+# 9. Clasificación
+def clasificar(row):
+    if pd.isna(row.get("DPA_PARROQ")):
+        return "FUERA_TERRITORIO"
+    
+    cod_parroquia = row.get("Cod_Parroquia")
+    dpa_parroquia = row.get("DPA_PARROQ")
+    dist = row.get("dist_metros", 9999)
+    
+    if cod_parroquia != dpa_parroquia and dist <= 100:
+        return "TOLERANCIA_100M"
+    
+    provincia_ok = row.get("A.1 Provincia") == row.get("DPA_DESPRO")
+    canton_ok = row.get("A.2 Cantón") == row.get("DPA_DESCAN")
+    parroquia_ok = row.get("A.3 Parroquia") == row.get("DPA_DESPAR")
+    
+    if not provincia_ok:
+        return "ERROR_PROVINCIA"
+    if not canton_ok:
+        return "ERROR_CANTON"
+    if not parroquia_ok:
+        return "ERROR_PARROQUIA"
+    
+    return "UBICACION_CORRECTA"
+
+puntos_geo["estado_calidad"] = puntos_geo.apply(clasificar, axis=1)
+
+print("\n✓ Proceso completado exitosamente")
+```
+
+%Clasificación calidad
+```{python}
+#| echo: false
+
+def clasificar(row):
+    
+    if pd.isna(row["DPA_PARROQ"]):
+        return "FUERA_TERRITORIO"
+    
+    if row["Cod_Parroquia"] != row["DPA_PARROQ"] and row["dist_metros"] <= 100:
+        return "TOLERANCIA_100M"
+    
+    if row["Cod_Parroquia"] != row["DPA_PARROQ"] and row["limite_colindante"]:
+        return "LIMITE_COLINDANTE"
+    
+    if row["A_1_Provincia"] != row["DPA_DESPRO"]:
+        return "ERROR_PROVINCIA"
+    
+    if row["A_2_Cantón"] != row["DPA_DESCAN"]:
+        return "ERROR_CANTON"
+    
+    if row["A_3_Parroquia"] != row["DPA_DESPAR"]:
+        return "ERROR_PARROQUIA"
+    
+    return "UBICACION_CORRECTA"
+
+puntos_geo["estado_calidad"] = puntos_geo.apply(clasificar, axis=1)
+```
+
+% Mapa
+```{python}
+#| echo: false
+
+import altair as alt
+import geopandas as gpd
+import json
+
+# Quitar Galápagos
+base_shape_plot = base_shape[base_shape["DPA_DESPRO"] != "GALAPAGOS"].copy()
+
+# Disolver provincias
+provincias = base_shape_plot.dissolve(by="DPA_DESPRO")
+
+# Crear columna para identificar colindantes
+base_shape_plot["es_colindante"] = base_shape_plot["limite_colindante"].fillna(False)
+
+# Simplificar geometría y establecer como geometría activa
+base_shape_plot["geometry_simplified"] = base_shape_plot.geometry.simplify(tolerance=0.001)
+base_shape_plot = base_shape_plot.set_geometry("geometry_simplified")
+
+provincias["geometry_simplified"] = provincias.geometry.simplify(tolerance=0.001)
+provincias = provincias.set_geometry("geometry_simplified")
+
+# Convertir a GeoJSON strings (usar la columna de geometría activa)
+base_geojson = json.loads(base_shape_plot[["geometry_simplified", "DPA_DESPRO", "DPA_DESPAR", "es_colindante"]].to_json())
+provincias_geojson = json.loads(provincias[["geometry_simplified"]].to_json())
+
+# Base layer: todas las parroquias (gris claro)
+base_map = alt.Chart(
+    alt.Data(values=base_geojson['features'])
+).mark_geoshape(
+    fill="lightgray",
+    stroke="gray",
+    strokeWidth=0.3
+).project(
+    type="mercator"
+).properties(
+    width=700,
+    height=600,
+    title="Verificación de parroquias colindantes - Límites provinciales"
+)
+
+# Capa: parroquias colindantes (rojo)
+colindantes_data = [f for f in base_geojson['features'] if f['properties']['es_colindante']]
+
+if colindantes_data:
+    colindantes = alt.Chart(
+        alt.Data(values=colindantes_data)
+    ).mark_geoshape(
+        fill="#E63946",
+        opacity=0.7,
+        stroke="#E63946",
+        strokeWidth=0.5
+    ).project(
+        type="mercator"
+    )
+else:
+    colindantes = alt.Chart().mark_geoshape()
+
+# Capa: límites provinciales (líneas negras)
+limites = alt.Chart(
+    alt.Data(values=provincias_geojson['features'])
+).mark_geoshape(
+    fill=None,
+    stroke="black",
+    strokeWidth=1.5
+).project(
+    type="mercator"
+)
+
+# Combinar capas
+mapa_final = (base_map + colindantes + limites).properties(
+    title=alt.TitleParams(
+        text="Parroquias colindantes con límites provinciales",
+        subtitle="Ecuador continental (excluye Galápagos)"
+    )
+).configure_view(
+    strokeWidth=0
+)
+
+
+mapa_final
+```
+
+%tabla resumen (porcentaje)
+```{python}
+#| echo: false
+
+import pandas as pd
+
+# Quitar geometría
+puntos_geo_tabla = puntos_geo.drop(columns="geometry")
+
+# Conteo por categoría
+resumen = puntos_geo_tabla["estado_calidad"].value_counts().reset_index()
+resumen.columns = ["estado_calidad", "conteo"]
+
+# Calcular porcentaje
+resumen["porcentaje"] = (resumen["conteo"] / resumen["conteo"].sum()) * 100
+
+resumen
+```
+
+```{python}
+#| echo: false
+
+import altair as alt
+
+alt.Chart(resumen).mark_bar().encode(
+    x=alt.X(
+        "estado_calidad:N",
+        title="Estado de calidad",
+        sort="-y"
+    ),
+    y=alt.Y(
+        "porcentaje:Q",
+        title="Porcentaje (%)"
+    ),
+    tooltip=[
+        "estado_calidad",
+        "conteo",
+        "porcentaje"
+    ]
+).properties(
+    width=700,
+    height=400,
+    title="Distribución porcentual del estado de calidad"
+)
+```
+
+
+
+# Análisis de Superficies sembradas
+```{python}
+df.describe()
+```
+
+```{python}
+#| echo: false
+
+import seaborn as sns
+import matplotlib.pyplot as plt
+
+# Ajustar nombre de columna
+df["A_1_Provincia"] = df["A_1_Provincia"]
+
+g = sns.FacetGrid(
+    df,
+    col="A_1_Provincia",
+    col_wrap=4,
+    sharex=False,
+    sharey=False
+)
+
+g.map(sns.kdeplot, "superficie_sembrada", fill=True, alpha=0.5)
+
+g.set_titles("{col_name}")
+g.set_axis_labels("Superficie perdida total", "Densidad")
+
+plt.suptitle(
+    "Distribución de la superficie sembrada por provincia\nAnálisis de densidad por eventos registrados",
+    y=1.05
+)
+
+# Escala log
+for ax in g.axes.flat:
+    ax.set_xscale("log")
+
+plt.tight_layout()
+plt.show()
+```
+
+```{python}
+#| echo: false
+
+import altair as alt
+import pandas as pd
+
+# Desactivar límite de filas
+alt.data_transformers.disable_max_rows()
+
+# Preparar datos
+df = df.copy()
+df = df[df["superficie_sembrada"].notna()]
+df = df[df["superficie_sembrada"] > 0]
+
+# Gráfico de densidad por provincia
+alt.Chart(df).transform_density(
+    "superficie_sembrada",
+    as_=["superficie_sembrada", "density"],
+    groupby=["A.1 Provincia"],
+    bandwidth=0.3
+).mark_area(
+    fill="steelblue",
+    opacity=0.5
+).encode(
+    x=alt.X("superficie_sembrada:Q", 
+            scale=alt.Scale(type="log"),
+            title="Superficie perdida total",
+            axis=alt.Axis(
+                labelFontSize=10,
+                titleFontSize=11
+            )),
+    y=alt.Y("density:Q", 
+            title="Densidad",
+            axis=alt.Axis(
+                labelFontSize=10,
+                titleFontSize=11
+            ))
+).properties(
+    width=200,
+    height=180
+).facet(
+    column=alt.Column("A.1 Provincia:N", 
+                      title=None,
+                      sort="ascending",
+                      header=alt.Header(
+                          labelFontSize=10,
+                          labelAngle=0
+                      )),
+    columns=4
+).resolve_scale(
+    x="independent",
+    y="independent"
+).configure_view(
+    stroke="lightgray"
+).configure_axis(
+    grid=True,
+    gridColor="#e0e0e0"
+)
+```
+
+```{python}
+#| echo: false
+
+import altair as alt
+import pandas as pd
+
+# Desactivar límite de filas
+alt.data_transformers.disable_max_rows()
+
+# Preparar datos
+df_box = df.copy()
+df_box = df_box[df_box["superficie_sembrada"].notna()]
+df_box = df_box[df_box["superficie_sembrada"] > 0]
+
+# Boxplot con Altair (similar al de seaborn)
+alt.Chart(df_box).mark_boxplot(
+    extent=1.5,
+    size=40
+).encode(
+    x=alt.X("superficie_sembrada:Q", 
+            title="Superficie sembrada",
+            scale=alt.Scale(type="log")),
+    y=alt.Y("A_1_Provincia:N", 
+            title="Provincia",
+            sort=alt.EncodingSortField(field="superficie_sembrada", op="median", order="descending")),
+    color=alt.value("#1f77b4"),
+    tooltip=["A_1_Provincia:N", "superficie_sembrada:Q"]
+).properties(
+    title="Detección de valores atípicos por provincia",
+    width=600,
+    height=400
+).configure_view(
+    fill="#f9f9f9",
+    stroke="lightgray"
+).interactive()
+```
+
+```{python}
+#| echo: false
+
+import seaborn as sns
+import matplotlib.pyplot as plt
+
+plt.figure(figsize=(8, 10))
+
+sns.boxplot(
+    data=df,
+    x="superficie_sembrada",
+    y="A_1_Provincia",
+    flierprops=dict(markerfacecolor="red", alpha=0.6)
+)
+
+plt.title("Detección de valores atípicos por provincia")
+plt.xlabel("Superficie sembrada")
+plt.ylabel("Provincia")
+
+plt.tight_layout()
+plt.show()
+```
+
+```{python}
+#| echo: false
+
+import altair as alt
+
+# Desactivar límite de filas
+alt.data_transformers.disable_max_rows()
+
+# La versión más simple posible
+alt.Chart(df).mark_boxplot().encode(
+    x="superficie_sembrada:Q",
+    y="A_1_Provincia:N"
+).properties(
+    width=500,
+    height=400
+)
+```
+
+Tomando en cuenta los análisis realizados, se evidencia la presencia de algunos valores atípicos, es decir, datos que no siguen el comportamiento general del conjunto. Estos valores no pueden ser sometidos a un tratamiento estadístico convencional, ya que la información proviene de una base declarativa. Por lo tanto, es probable que estas inconsistencias respondan a errores de tipo mecánico en el proceso de digitalización o registro de los datos.
+
+### Registros removidos por ubicación geográfica incorrecta
+```{python}
+#| echo: false
+
+estados_objetivo = [
+    "FUERA_TERRITORIO",
+    "ERROR_PROVINCIA"
+]
+
+total_errores = puntos_geo_tabla[
+    puntos_geo_tabla["estado_calidad"].isin(estados_objetivo)
+].shape[0]
+
+total_errores
+```
+
+### Registros removidos por suberficie sembrada atípica
+```{python}
+#| echo: false
+
+import pandas as pd
+
+outliers = df.copy()
+
+# Calcular límites por provincia
+# Q1 y Q3 por provincia
+outliers["Q1"] = outliers.groupby("A_1_Provincia")["superficie_perdida_total"].transform(
+    lambda x: x.quantile(0.25)
+)
+
+outliers["Q3"] = outliers.groupby("A_1_Provincia")["superficie_perdida_total"].transform(
+    lambda x: x.quantile(0.75)
+)
+
+# IQR
+outliers["IQR"] = outliers["Q3"] - outliers["Q1"]
+
+# límites
+outliers["limite_inf"] = outliers["Q1"] - 1.5 * outliers["IQR"]
+outliers["limite_sup"] = outliers["Q3"] + 1.5 * outliers["IQR"]
+
+# filtrado de outliers (ambos lados como en R)
+outliers_final = outliers[
+    (outliers["superficie_perdida_total"] < outliers["limite_inf"]) |
+    (outliers["superficie_perdida_total"] > outliers["limite_sup"])
+]
+
+total_outliers = outliers_final.shape[0]
+
+total_outliers
+```
+
+```{python}
+#| echo: false
+
+import pandas as pd
+import os
+
+
+ruta_base = "data"
+os.makedirs(ruta_base, exist_ok=True)
+
+# ============================================
+# Extraer objectid a excluir
+# ============================================
+
+# 1. Errores de calidad
+estados_objetivo = ["FUERA_TERRITORIO", "ERROR_PROVINCIA"]
+errores_objectid = puntos_geo_tabla[
+    puntos_geo_tabla["estado_calidad"].isin(estados_objetivo)
+]["objectid"].tolist()
+
+# 2. Outliers por provincia
+outliers = df.copy()
+outliers["Q1"] = outliers.groupby("A_1_Provincia")["superficie_perdida_total"].transform(
+    lambda x: x.quantile(0.25)
+)
+outliers["Q3"] = outliers.groupby("A_1_Provincia")["superficie_perdida_total"].transform(
+    lambda x: x.quantile(0.75)
+)
+outliers["IQR"] = outliers["Q3"] - outliers["Q1"]
+outliers["limite_inf"] = outliers["Q1"] - 1.5 * outliers["IQR"]
+outliers["limite_sup"] = outliers["Q3"] + 1.5 * outliers["IQR"]
+
+outliers_final = outliers[
+    (outliers["superficie_perdida_total"] < outliers["limite_inf"]) |
+    (outliers["superficie_perdida_total"] > outliers["limite_sup"])
+]
+outliers_objectid = outliers_final["objectid"].tolist()
+
+# 3. Unir sin duplicados
+excluir_objectid = list(set(errores_objectid + outliers_objectid))
+
+# ============================================
+# Filtrar y guardar
+# ============================================
+
+df_tratado = df[~df["objectid"].isin(excluir_objectid)]
+
+# Guardar CSV
+df_tratado.to_csv(os.path.join(ruta_base, "data_tratada.csv"), index=False)
+
+
+# Guardar IDs excluidos
+pd.DataFrame({"objectid": excluir_objectid}).to_csv(
+    os.path.join(ruta_base, "registros_excluidos.csv"), 
+    index=False
+)
+
+print(f"Originales: {len(df)}")
+print(f"Excluidos: {len(excluir_objectid)}")
+print(f"Tratados: {len(df_tratado)}")
+
+```

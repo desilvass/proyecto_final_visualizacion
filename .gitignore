@@ -1,0 +1,24 @@
+# 🔹 Entorno Python
+.venv/
+
+# 🔹 Quarto
+_site/
+.quarto/
+*.quarto_ipynb
+*_files/
+
+# 🔹 Datos (NO subir)
+data/
+*.xlsx
+*.csv
+
+# 🔹 Shapefiles (importante: varios archivos)
+*.shp
+*.dbf
+*.shx
+*.prj
+*.cpg
+
+# 🔹 Otros opcionales
+.DS_Store
+Thumbs.db
